@@ -1,0 +1,29 @@
+# Python junk
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local env files
+.env
+.env.*
+
+# IDE/editor
+.vscode/
+.idea/
+
+# Generated reports (they can be recreated on the server)
+reports/
+
+# Session persistence files
+sessions_data/
+*.pkl
+
+# Report files
+reports/
+*.pdf
+
+# Environment
+.env
+__pycache__/
+*.pyc
