@@ -272,6 +272,14 @@ def grade_session():
         stone_name = personality["stone_english"]
         stone_hindi = personality["stone_hindi"]
         planet = personality["planet"]
+        course_name = (
+            session.get("course_name")
+            or session.get("selected_course")
+            or session.get("program_name")
+            or personality.get("course_name")
+            or personality.get("description")
+            or "the selected course"
+        )
         
         # SALES AGENT TRAINING - All stones are direct sales
         # Customer already selected the product, no astro consultation needed
@@ -282,14 +290,14 @@ def grade_session():
         
         # Grading prompt for SALES AGENT training
         # Legacy full prompt retained as compact reference (grading uses two-pass rubric below)
-        grading_prompt = f"""STRICT SALES GRADING REFERENCE (6 PARAMETERS ONLY):
-        1) Product Knowledge
-        2) Objection Handling
-        3) Closing Skills
-        4) Customer Engagement
-        5) Confidence Level
-        6) Grammar & Communication
+        grading_prompt = f"""STRICT SALES INTERVIEW GRADING REFERENCE (5 WEIGHTED PARAMETERS):
+        1) Opening & Rapport - 15%
+        2) Need Discovery - 25%
+        3) Product / Concept Explanation - 20%
+        4) Objection Handling - 20%
+        5) Closing Attempt - 20%
 
+        Core question: Can this person become a good salesperson with reasonable training?
         Transcript length: {len(transcript[:15000])} chars
         Duration: {duration // 60}m {duration % 60}s
         """
@@ -431,52 +439,125 @@ CRITICAL: Every field must be a direct quote from the transcript or marked as NO
             try:
                 print(f"[DEBUG] PASS 2: Scoring based on facts (attempt {attempt + 1}/{max_retries})")
                 
-                scoring_prompt = f"""You are an expert sales interviewer evaluating a mock gemstone sales call.
+                scoring_prompt = f"""You are an expert sales interviewer evaluating a mock sales call.
 
 IMPORTANT CRITICAL CONTEXT:
-- The AI was the CUSTOMER (buyer), asking questions and raising objections.
-- The HUMAN was the SALES AGENT named "{session.get('trainee_name', 'Unknown')}".
-- Evaluate ONLY the HUMAN agent's performance, not the AI customer.
+
+* The AI was the CUSTOMER (buyer)
+* The HUMAN was the SALES AGENT named "{session.get('trainee_name', 'Unknown')}"
+* Evaluate ONLY the HUMAN agent's performance
 
 CALL DETAILS:
 Agent Name: {session.get('trainee_name', 'Unknown')}
-Product: {stone_name}
+College Course: {course_name}
 Duration: {duration} seconds ({duration // 60}m {duration % 60}s)
 
-EXTRACTED FACTS FROM TRANSCRIPT:
+TRANSCRIPT:
+{transcript[:12000]}
+
+SUPPLEMENTAL EXTRACTED FACTS FROM TRANSCRIPT:
 {json.dumps(facts, indent=2)}
 
-ORIGINAL TRANSCRIPT (for context only):
-{transcript[:8000]}
-
 INTERVIEW GOAL:
-Answer only one question:
-"Can this person actually sell and drive the conversation toward conversion?"
+Answer one question:
+"Can this person become a good salesperson with reasonable training?"
 
-Use the 80/20 rule. Focus only on the core skills that reveal most of the agent's sales ability.
+Use the 80/20 rule.
 
 EVALUATION CRITERIA (5 weighted parameters):
-1. OPENING & RAPPORT (15% weight, score 0-10)
-2. NEED DISCOVERY (25% weight, score 0-10)
-3. PRODUCT / CONCEPT EXPLANATION (20% weight, score 0-10)
-4. OBJECTION HANDLING (20% weight, score 0-10)
-5. CLOSING ATTEMPT (20% weight, score 0-10)
+1. OPENING & RAPPORT (15%, score 0-10)
+   Evaluate how well the agent starts the conversation and builds comfort.
 
-GLOBAL SCORING RULES:
-1. Penalize reactive behavior when the agent only answers instead of leading.
-2. Deduct points for repetition without new value.
-3. Deduct points for missed buying signals, objections, or customer goals.
-4. If the transcript shows long response delays or hesitation, reflect that in the analysis and score.
+Check:
+* Greeting and tone
+* Basic rapport building
+* Confidence
 
-OUTPUT RULES:
-- Return only valid JSON.
-- Each analysis must be a detailed paragraph of 4-8 sentences.
-- overall_score must be the weighted total on a 0-100 scale.
-- grade must be one of: Strong Hire, Hire with training, Risky, Reject.
+Guideline:
+* Do not over-penalize if opening is simple but acceptable
+* Penalize only if clearly awkward, abrupt, or unprofessional
+
+2. NEED DISCOVERY (25%, score 0-10)
+   Evaluate whether the agent tried to understand the customer before pitching.
+
+Check:
+* At least some relevant questions asked
+* Attempts to understand goals or intent
+
+Guideline:
+* Give partial credit if agent asks even 1-2 useful questions
+* Penalize heavily only if agent is completely reactive
+
+3. PRODUCT / CONCEPT EXPLANATION (20%, score 0-10)
+   Evaluate clarity and usefulness of explanation.
+
+Check:
+* Clear communication
+* Logical flow
+* Some connection to customer needs
+
+Guideline:
+* Reward clarity even if not highly persuasive
+* Do not over-penalize lack of advanced framing
+
+4. OBJECTION HANDLING (20%, score 0-10)
+   Evaluate how the agent responds to concerns.
+
+Check:
+* Basic confidence
+* Logical answers
+* Some attempt to reassure
+
+Guideline:
+* Give credit if objections are addressed reasonably
+* Penalize only if ignored or mishandled
+
+5. CLOSING ATTEMPT (20%, score 0-10)
+   Evaluate whether the agent moves toward a next step.
+
+Check:
+* Any attempt to guide next step
+* Basic closing intent
+
+Guideline:
+* Give partial credit even for soft closing
+* Penalize heavily only if there is no direction at all
+
+GLOBAL RULES:
+
+* Do NOT reward call length alone
+* Do NOT penalize small imperfections
+* Focus on overall sales potential, not perfection
+* If agent shows learning potential, reflect that in score
+* Use the transcript as the primary evidence
+* Use the extracted facts only as a secondary cross-check
+
+SCORING:
+
+* Each parameter scored 0-10
+* Apply weights: Opening (15), Discovery (25), Explanation (20), Objection (20), Closing (20)
+
+GRADING:
+
+* 80+ = Strong Hire
+* 65-79.9 = Hire with training
+* 50-64.9 = Risky
+* Below 50 = Reject
+
+ANALYSIS INSTRUCTIONS:
+
+Each analysis must include:
+
+1. What agent did well
+2. What agent missed
+3. Why it matters
+4. What they could improve (with example)
+
+Keep tone balanced and not overly harsh.
 
 OUTPUT FORMAT (JSON ONLY):
 {{
-  "executive_summary": "5-7 detailed sentences covering the full call, where the agent gained or lost ground, and the biggest improvement area.",
+  "executive_summary": "...",
   "performance_breakdown": {{
     "opening_rapport": {{"score": <0-10>, "analysis": "..."}},
     "need_discovery": {{"score": <0-10>, "analysis": "..."}},
@@ -485,15 +566,17 @@ OUTPUT FORMAT (JSON ONLY):
     "closing_attempt": {{"score": <0-10>, "analysis": "..."}}
   }},
   "overall_score": <0-100>,
-  "grade": "<Strong Hire/Hire with training/Risky/Reject>",
+  "grade": "Strong Hire/Hire with training/Risky/Reject",
   "key_strengths": ["...", "...", "..."],
   "critical_weaknesses": ["...", "...", "..."]
 }}
+
+Return JSON only.
 """
                 response = openai_client.chat.completions.create(
                     model="gpt-4o",  # SMARTER MODEL
                     messages=[
-                        {"role": "system", "content": "You are a strict but fair sales trainer evaluating a gemstone sales agent. Score only the human agent. Use the 5 weighted interview dimensions provided by the user. Each category is scored on 0-10, the final overall_score is 0-100, and the final grade must be Strong Hire, Hire with training, Risky, or Reject. Use transcript evidence and concrete coaching guidance."},
+                        {"role": "system", "content": "You are a balanced sales interviewer evaluating only the human sales agent in a mock call. Apply the provided 5 weighted dimensions exactly, give fair partial credit, avoid over-penalizing minor imperfections, use transcript evidence first and extracted facts second, compute overall_score as a weighted 0-100 value, and return JSON only."},
                         {"role": "user", "content": scoring_prompt}
                     ],
                     response_format={"type": "json_object"},
