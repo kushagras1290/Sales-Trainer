@@ -5,6 +5,7 @@ from fpdf import FPDF
 
 from .config import REPORTS_DIR as reports_dir
 from .content import PERSONALITIES
+from .scoring import get_interview_breakdown_items, normalize_score_100, score_to_hiring_verdict
 from .storage import sessions
 
 def sanitize_text(text, ascii_only=False):
@@ -162,6 +163,13 @@ def generate_pdf_report(session_id):
             return max(0, min(10, score))
         except (TypeError, ValueError):
             return default
+
+    def safe_score_100(score, default=0):
+        """Ensure score is valid number between 0-100."""
+        try:
+            return max(0, min(100, normalize_score_100(score, default=default)))
+        except (TypeError, ValueError):
+            return default
     
     pdf, font_name = setup_pdf_with_unicode()
     ascii_only = font_name == "Helvetica"
@@ -198,17 +206,17 @@ def generate_pdf_report(session_id):
     pdf.ln(8)
     
     # Overall Score with validation
-    overall_score = safe_score(grading.get("overall_score", 0))
-    grade = grading.get("grade", "F")  # Get assigned grade or default to F
-    
+    overall_score = safe_score_100(grading.get("overall_score", 0))
+    verdict = grading.get("hiring_verdict") or score_to_hiring_verdict(overall_score)
+
     pdf.set_font(font_name, "B", 48)
-    if overall_score >= 7.5:
+    if overall_score >= 80:
         pdf.set_text_color(39, 174, 96)
-    elif overall_score >= 5.0:
+    elif overall_score >= 65:
         pdf.set_text_color(241, 196, 15)
     else:
         pdf.set_text_color(231, 76, 60)
-    pdf.cell(0, 20, f"{overall_score:.1f}", ln=True, align="C")
+    pdf.cell(0, 20, f"{overall_score:.1f}/100", ln=True, align="C")
     
     pdf.set_font(font_name, "B", 12)
     
@@ -224,8 +232,8 @@ def generate_pdf_report(session_id):
     else:
         status_color = (231, 76, 60)
 
-    # Combine on one line: "Overall Score - Grade: B- | Sales Status: FOLLOW_UP"
-    grade_text = f"Overall Score - Grade: {grade}  |  "
+    # Combine on one line: "Overall Score - Verdict: Hire with training | Sales Status: FOLLOW_UP"
+    grade_text = f"Overall Score - Verdict: {clean(verdict)}  |  "
     status_text = f"Sales Status: {sales_status}"
 
     # Calculate total width and center position
@@ -294,7 +302,7 @@ def generate_pdf_report(session_id):
     pdf.cell(0, 8, "Executive Summary", ln=True)
     pdf.set_font(font_name, "", 10)
     pdf.set_text_color(80, 80, 80)
-    summary = clean(grading.get("summary", "N/A"))
+    summary = clean(grading.get("executive_summary") or grading.get("summary", "N/A"))
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(effective_width, 5, summary)
     pdf.ln(5)
@@ -304,29 +312,44 @@ def generate_pdf_report(session_id):
     pdf.set_text_color(51, 51, 51)
     pdf.cell(0, 8, "Performance Breakdown", ln=True)
     
+    performance_breakdown = grading.get("performance_breakdown", {})
     scores = grading.get("scores", {})
-    
-    # Fixed 6-parameter rubric labels
-    labels = {
-        "product_knowledge": "Product Knowledge",
-        "objection_handling": "Objection Handling",
-        "closing_skills": "Closing Skills",
-        "customer_engagement": "Customer Engagement",
-        "confidence_level": "Confidence Level",
-        "grammar_communication": "Grammar & Communication"
-    }
+    using_weighted_breakdown = isinstance(performance_breakdown, dict) and bool(performance_breakdown)
     
     pdf.set_font(font_name, "", 10)
-    for key, label in labels.items():
-        score = safe_score(scores.get(key, 0))  # Use safe_score to validate
-        if score >= 7.5:
-            pdf.set_text_color(39, 174, 96)
-        elif score >= 5:
-            pdf.set_text_color(241, 196, 15)
-        else:
-            pdf.set_text_color(231, 76, 60)
-        pdf.cell(100, 6, f"  {label}")
-        pdf.cell(0, 6, f"{score:.1f}/10", ln=True)
+    if using_weighted_breakdown:
+        for key, label, weight in get_interview_breakdown_items(grading.get("weight_config")):
+            item = performance_breakdown.get(key)
+            if not isinstance(item, dict):
+                continue
+            score = safe_score(item.get("score", 0))
+            if score >= 8:
+                pdf.set_text_color(39, 174, 96)
+            elif score >= 6.5:
+                pdf.set_text_color(241, 196, 15)
+            else:
+                pdf.set_text_color(231, 76, 60)
+            pdf.cell(120, 6, f"  {label} ({weight}%)")
+            pdf.cell(0, 6, f"{score:.1f}/10", ln=True)
+    else:
+        labels = {
+            "product_knowledge": "Product Knowledge",
+            "objection_handling": "Objection Handling",
+            "closing_skills": "Closing Skills",
+            "customer_engagement": "Customer Engagement",
+            "confidence_level": "Confidence Level",
+            "grammar_communication": "Grammar & Communication"
+        }
+        for key, label in labels.items():
+            score = safe_score(scores.get(key, 0))
+            if score >= 7.5:
+                pdf.set_text_color(39, 174, 96)
+            elif score >= 5:
+                pdf.set_text_color(241, 196, 15)
+            else:
+                pdf.set_text_color(231, 76, 60)
+            pdf.cell(100, 6, f"  {label}")
+            pdf.cell(0, 6, f"{score:.1f}/10", ln=True)
     pdf.ln(5)
     
     # ==================== SCORING BREAKDOWN - WHY EACH SCORE ====================
@@ -335,10 +358,15 @@ def generate_pdf_report(session_id):
     pdf.cell(0, 8, "Scoring Breakdown - Why These Scores?", ln=True)
     pdf.ln(2)
     
-    # Note about scoring
-    pdf.set_font(font_name, "", 9)  # Using regular instead of italic (no italic variant loaded)
+    pdf.set_font(font_name, "", 9)
     pdf.set_text_color(120, 120, 120)
-    if is_astro_session:
+    if using_weighted_breakdown:
+        pdf.multi_cell(
+            effective_width,
+            4,
+            "Note: Weighted 5-parameter rubric applied: Opening & Rapport (15%), Need Discovery (25%), Product/Concept Explanation (20%), Objection Handling (20%), and Closing Attempt (20%)."
+        )
+    elif is_astro_session:
         pdf.multi_cell(effective_width, 4, "Note: Astrology consultation scoring applied. Budget and Buying Readiness not evaluated for handoff sessions.")
     else:
         pdf.multi_cell(effective_width, 4, "Note: Standard 6-parameter rubric applied: Product Knowledge, Objection Handling, Closing Skills, Customer Engagement, Confidence Level, and Grammar & Communication.")
@@ -346,36 +374,49 @@ def generate_pdf_report(session_id):
     
     scoring_reasons = grading.get("scoring_reasons", {})
     
-    # Fixed 6-parameter scoring explanations
-    scoring_sections = [
-        ("product_knowledge", "Product Knowledge"),
-        ("objection_handling", "Objection Handling"),
-        ("closing_skills", "Closing Skills"),
-        ("customer_engagement", "Customer Engagement"),
-        ("confidence_level", "Confidence Level"),
-        ("grammar_communication", "Grammar & Communication"),
-    ]
+    if using_weighted_breakdown:
+        for key, label, weight in get_interview_breakdown_items(grading.get("weight_config")):
+            item = performance_breakdown.get(key)
+            if not isinstance(item, dict):
+                continue
+            score_value = safe_score(item.get("score", 0))
+            pdf.set_font(font_name, "B", 10)
+            pdf.set_text_color(52, 152, 219)
+            pdf.cell(0, 6, f"{label} ({weight}% | {score_value:.1f}/10):", ln=True)
+            pdf.set_font(font_name, "", 9)
+            pdf.set_text_color(80, 80, 80)
+            reason = clean(item.get("analysis", "No explanation provided"))
+            pdf.multi_cell(effective_width, 4, f"  {reason}")
+            pdf.ln(2)
+    else:
+        scoring_sections = [
+            ("product_knowledge", "Product Knowledge"),
+            ("objection_handling", "Objection Handling"),
+            ("closing_skills", "Closing Skills"),
+            ("customer_engagement", "Customer Engagement"),
+            ("confidence_level", "Confidence Level"),
+            ("grammar_communication", "Grammar & Communication"),
+        ]
 
-    for score_key, label in scoring_sections:
-        pdf.set_font(font_name, "B", 10)
-        pdf.set_text_color(52, 152, 219)
-        score_value = safe_score(scores.get(score_key, 0))
-        pdf.cell(0, 6, f"{label} ({score_value:.1f}/10):", ln=True)
-        pdf.set_font(font_name, "", 9)
-        pdf.set_text_color(80, 80, 80)
-        reason = clean(scoring_reasons.get(score_key, 'No explanation provided'))
-        pdf.multi_cell(effective_width, 4, f"  {reason}")
-        pdf.ln(2)
-    
-    # AI Behavior Error (if any)
-    ai_error = scoring_reasons.get('ai_behavior_error', '')
-    if ai_error and ai_error != 'No explanation provided' and 'AI customer broke character' in ai_error:
-        pdf.set_font(font_name, "B", 10)
-        pdf.set_text_color(231, 76, 60)
-        pdf.cell(0, 6, "AI Behavior Error Detected:", ln=True)
-        pdf.set_font(font_name, "", 9)
-        pdf.set_text_color(80, 80, 80)
-        pdf.multi_cell(effective_width, 4, f"  {clean(ai_error)}")
+        for score_key, label in scoring_sections:
+            pdf.set_font(font_name, "B", 10)
+            pdf.set_text_color(52, 152, 219)
+            score_value = safe_score(scores.get(score_key, 0))
+            pdf.cell(0, 6, f"{label} ({score_value:.1f}/10):", ln=True)
+            pdf.set_font(font_name, "", 9)
+            pdf.set_text_color(80, 80, 80)
+            reason = clean(scoring_reasons.get(score_key, 'No explanation provided'))
+            pdf.multi_cell(effective_width, 4, f"  {reason}")
+            pdf.ln(2)
+        
+        ai_error = scoring_reasons.get('ai_behavior_error', '')
+        if ai_error and ai_error != 'No explanation provided' and 'AI customer broke character' in ai_error:
+            pdf.set_font(font_name, "B", 10)
+            pdf.set_text_color(231, 76, 60)
+            pdf.cell(0, 6, "AI Behavior Error Detected:", ln=True)
+            pdf.set_font(font_name, "", 9)
+            pdf.set_text_color(80, 80, 80)
+            pdf.multi_cell(effective_width, 4, f"  {clean(ai_error)}")
     
     pdf.ln(5)
     
@@ -679,7 +720,9 @@ def generate_pdf_report(session_id):
     pdf.set_font(font_name, "", 10)
     pdf.set_text_color(80, 80, 80)
     
-    strengths = grading.get("strengths", [])
+    strengths = grading.get("key_strengths")
+    if not isinstance(strengths, list):
+        strengths = grading.get("strengths", [])
     if strengths:
         for idx, s in enumerate(strengths[:10], 1):
             pdf.set_x(pdf.l_margin)
@@ -697,7 +740,9 @@ def generate_pdf_report(session_id):
     pdf.set_font(font_name, "", 10)
     pdf.set_text_color(80, 80, 80)
     
-    improvements = grading.get("improvements", [])
+    improvements = grading.get("critical_weaknesses")
+    if not isinstance(improvements, list):
+        improvements = grading.get("improvements", [])
     if improvements:
         for idx, i in enumerate(improvements[:15], 1):
             pdf.set_x(pdf.l_margin)
@@ -715,7 +760,7 @@ def generate_pdf_report(session_id):
     pdf.set_font(font_name, "", 10)
     pdf.set_text_color(80, 80, 80)
     
-    recommended_action = clean(grading.get("recommended_action", "N/A"))
+    recommended_action = clean(grading.get("recommended_action", "No recommended next step provided."))
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(effective_width, 5, recommended_action)
     

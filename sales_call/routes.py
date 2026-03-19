@@ -7,7 +7,7 @@ from flask import jsonify, render_template, request, send_file
 from .config import ADMIN_HASH, OPENAI_API_KEY, REPORTS_DIR as reports_dir, openai_client
 from .content import PERSONALITIES
 from .reporting import generate_pdf_report
-from .scoring import normalize_score_10
+from .scoring import normalize_sales_grading_result, normalize_score_100, score_to_hiring_verdict
 from .storage import load_all_sessions, load_session, save_session, sessions, sessions_dir
 from .ui import INDEX_TEMPLATE, build_index_context
 
@@ -431,8 +431,17 @@ CRITICAL: Every field must be a direct quote from the transcript or marked as NO
             try:
                 print(f"[DEBUG] PASS 2: Scoring based on facts (attempt {attempt + 1}/{max_retries})")
                 
-                # SALES AGENT TRAINING - fixed 6-parameter rubric only
-                scoring_prompt = f"""You are grading a SALES AGENT conversation using ONLY this 6-parameter rubric.
+                scoring_prompt = f"""You are an expert sales interviewer evaluating a mock gemstone sales call.
+
+IMPORTANT CRITICAL CONTEXT:
+- The AI was the CUSTOMER (buyer), asking questions and raising objections.
+- The HUMAN was the SALES AGENT named "{session.get('trainee_name', 'Unknown')}".
+- Evaluate ONLY the HUMAN agent's performance, not the AI customer.
+
+CALL DETAILS:
+Agent Name: {session.get('trainee_name', 'Unknown')}
+Product: {stone_name}
+Duration: {duration} seconds ({duration // 60}m {duration % 60}s)
 
 EXTRACTED FACTS FROM TRANSCRIPT:
 {json.dumps(facts, indent=2)}
@@ -440,78 +449,51 @@ EXTRACTED FACTS FROM TRANSCRIPT:
 ORIGINAL TRANSCRIPT (for context only):
 {transcript[:8000]}
 
-RATING SCALE:
-- Rate each parameter from 1 to 10 (decimals allowed, e.g. 7.5).
-- overall_score must be the arithmetic average of all 6 parameter ratings.
+INTERVIEW GOAL:
+Answer only one question:
+"Can this person actually sell and drive the conversation toward conversion?"
 
-Rate each category from 1-10 based STRICTLY on transcript evidence:
-1. Product Knowledge
-2. Objection Handling
-3. Closing Skills
-4. Customer Engagement
-5. Confidence Level
-6. Grammar & Communication
+Use the 80/20 rule. Focus only on the core skills that reveal most of the agent's sales ability.
 
-CRITICAL RULES:
+EVALUATION CRITERIA (5 weighted parameters):
+1. OPENING & RAPPORT (15% weight, score 0-10)
+2. NEED DISCOVERY (25% weight, score 0-10)
+3. PRODUCT / CONCEPT EXPLANATION (20% weight, score 0-10)
+4. OBJECTION HANDLING (20% weight, score 0-10)
+5. CLOSING ATTEMPT (20% weight, score 0-10)
+
+GLOBAL SCORING RULES:
+1. Penalize reactive behavior when the agent only answers instead of leading.
+2. Deduct points for repetition without new value.
+3. Deduct points for missed buying signals, objections, or customer goals.
+4. If the transcript shows long response delays or hesitation, reflect that in the analysis and score.
+
+OUTPUT RULES:
 - Return only valid JSON.
-- Use ONLY these six keys in "scores".
-- Use ONLY these six keys in "scoring_reasons".
-- Ratings must stay within 1-10.
+- Each analysis must be a detailed paragraph of 4-8 sentences.
+- overall_score must be the weighted total on a 0-100 scale.
+- grade must be one of: Strong Hire, Hire with training, Risky, Reject.
 
-CRITICAL: discovered field - extract from facts.customer_requirements:
-- gemstone: from stone_requested
-- purpose: from purpose
-- budget: from budget_statement
-- timeline: from timeline
-If NOT MENTIONED/NOT REVEALED, set to "Unknown".
-
-CRITICAL: customer_profile field is mandatory:
-- intent: Ready to Buy / Serious / Comparing / Browsing / Unknown
-- language: English / Hinglish / Hindi / Mixed / Unknown
-- personality: Price-Sensitive / Quality-Focused / Skeptic / Trusting / Unknown
-- background: First-time / Repeat / Unknown
-
-Return JSON exactly in this shape:
+OUTPUT FORMAT (JSON ONLY):
 {{
-  "scores": {{
-    "product_knowledge": <1-10>,
-    "objection_handling": <1-10>,
-    "closing_skills": <1-10>,
-    "customer_engagement": <1-10>,
-    "confidence_level": <1-10>,
-    "grammar_communication": <1-10>
+  "executive_summary": "5-7 detailed sentences covering the full call, where the agent gained or lost ground, and the biggest improvement area.",
+  "performance_breakdown": {{
+    "opening_rapport": {{"score": <0-10>, "analysis": "..."}},
+    "need_discovery": {{"score": <0-10>, "analysis": "..."}},
+    "product_explanation": {{"score": <0-10>, "analysis": "..."}},
+    "objection_handling": {{"score": <0-10>, "analysis": "..."}},
+    "closing_attempt": {{"score": <0-10>, "analysis": "..."}}
   }},
-  "scoring_reasons": {{
-    "product_knowledge": "<2-4 sentences with quote-based reasoning>",
-    "objection_handling": "<2-4 sentences with quote-based reasoning>",
-    "closing_skills": "<2-4 sentences with quote-based reasoning>",
-    "customer_engagement": "<2-4 sentences with quote-based reasoning>",
-    "confidence_level": "<2-4 sentences with quote-based reasoning>",
-    "grammar_communication": "<2-4 sentences with quote-based reasoning>"
-  }},
-  "overall_score": <1-10>,
-  "sales_status": "<CLOSE_READY/FOLLOW_UP/NEEDS_COACHING>",
-  "summary": "<2-3 sentences based on facts>",
-  "customer_profile": {{
-    "intent": "<Ready to Buy/Serious/Comparing/Browsing/Unknown>",
-    "language": "<English/Hinglish/Hindi/Mixed/Unknown>",
-    "personality": "<Price-Sensitive/Quality-Focused/Skeptic/Trusting/Unknown>",
-    "background": "<First-time/Repeat/Unknown>"
-  }},
-  "strengths": ["<strength with exact quote>"],
-  "improvements": ["<specific improvement with exact quote>"],
-  "discovered": {{
-    "gemstone": "<exact text or Unknown>",
-    "purpose": "<exact text or Unknown>",
-    "budget": "<exact text or Unknown>",
-    "timeline": "<exact text or Unknown>"
-  }}
+  "overall_score": <0-100>,
+  "grade": "<Strong Hire/Hire with training/Risky/Reject>",
+  "key_strengths": ["...", "...", "..."],
+  "critical_weaknesses": ["...", "...", "..."]
 }}
 """
                 response = openai_client.chat.completions.create(
                     model="gpt-4o",  # SMARTER MODEL
                     messages=[
-                        {"role": "system", "content": "You are a strict but fair sales trainer evaluating a gemstone sales agent. Use a 1-10 rating scale for each category and ensure overall_score is the simple average of all 6 ratings. Most agents fall around 5.0-7.0, 7.5+ is good, 8.5+ is exceptional. Use exact transcript evidence and provide detailed scoring_reasons with concrete improvement guidance."},
+                        {"role": "system", "content": "You are a strict but fair sales trainer evaluating a gemstone sales agent. Score only the human agent. Use the 5 weighted interview dimensions provided by the user. Each category is scored on 0-10, the final overall_score is 0-100, and the final grade must be Strong Hire, Hire with training, Risky, or Reject. Use transcript evidence and concrete coaching guidance."},
                         {"role": "user", "content": scoring_prompt}
                     ],
                     response_format={"type": "json_object"},
@@ -523,65 +505,14 @@ Return JSON exactly in this shape:
                 grading_raw = response.choices[0].message.content
                 grading = json.loads(grading_raw)
                 
-                # CRITICAL FIX: Force populate discovered field from facts
-                # AI sometimes fails to extract this properly, so we do it here
-                customer_reqs = facts.get('customer_requirements', {})
-                
-                # Extract gemstone
-                gemstone_raw = customer_reqs.get('stone_requested', 'NOT MENTIONED')
-                if gemstone_raw and gemstone_raw not in ['NOT MENTIONED', 'Unknown', 'N/A', '']:
-                    gemstone = gemstone_raw
-                else:
-                    gemstone = 'Unknown'
-                
-                # Extract purpose
-                purpose_raw = customer_reqs.get('purpose', 'NOT MENTIONED')
-                if purpose_raw and purpose_raw not in ['NOT MENTIONED', 'Unknown', 'N/A', '']:
-                    purpose = purpose_raw
-                else:
-                    purpose = 'Unknown'
-                
-                # Extract budget
-                budget_raw = customer_reqs.get('budget_statement', 'NOT REVEALED')
-                if budget_raw and budget_raw not in ['NOT REVEALED', 'NOT MENTIONED', 'Unknown', 'N/A', '']:
-                    budget = budget_raw
-                else:
-                    budget = 'Unknown'
-                
-                # Extract timeline
-                timeline_raw = customer_reqs.get('timeline', 'NOT MENTIONED')
-                if timeline_raw and timeline_raw not in ['NOT MENTIONED', 'Unknown', 'N/A', '']:
-                    timeline = timeline_raw
-                else:
-                    timeline = 'Unknown'
-                
-                # Force set discovered field
-                grading["discovered"] = {
-                    "gemstone": gemstone,
-                    "purpose": purpose,
-                    "budget": budget,
-                    "timeline": timeline
-                }
-
-                # Ensure customer_profile is present with readable fallback labels
-                profile = grading.get("customer_profile")
-                if not isinstance(profile, dict):
-                    profile = {}
-                grading["customer_profile"] = {
-                    "intent": str(profile.get("intent", "Unknown") or "Unknown"),
-                    "language": str(profile.get("language", "Unknown") or "Unknown"),
-                    "personality": str(profile.get("personality", "Unknown") or "Unknown"),
-                    "background": str(profile.get("background", "Unknown") or "Unknown"),
-                }
-                
-                print(f"[DEBUG] Forced discovered: gemstone={gemstone}, purpose={purpose}, budget={budget}, timeline={timeline}")
-                
                 # Fallback: if AI returns total_score instead of overall_score, copy it
                 if "total_score" in grading and "overall_score" not in grading:
                     grading["overall_score"] = grading["total_score"]
+
+                grading = normalize_sales_grading_result(grading, facts=facts)
                 
                 # Validate critical fields exist
-                required_fields = ["scores", "overall_score"]
+                required_fields = ["performance_breakdown", "overall_score"]
                 missing_fields = [f for f in required_fields if f not in grading]
                 
                 if missing_fields:
@@ -622,123 +553,11 @@ Return JSON exactly in this shape:
                 "error": "Grading failed. Please try again."
             }), 500
         
-        # Validate and normalize ratings
-        def validate_score(score, default=1.0):
-            """Ensure rating is between 1-10 (legacy /100 values are auto-converted)."""
-            try:
-                score = float(score)
-                if score > 10:
-                    score = score / 10.0
-                return max(1.0, min(10.0, score))
-            except (TypeError, ValueError):
-                return default
-        
-        # Store session type for PDF display
-        grading["is_astro_session"] = False
-        grading["session_type"] = "SALES"
-        
-        # Validate overall score (SALES sessions only)
-        overall_score = validate_score(grading.get("overall_score", 1.0))
+        overall_score = round(normalize_score_100(grading.get("overall_score", 0)), 1)
         grading["overall_score"] = overall_score
-        
-        # Validate and normalize individual scores to the fixed 6-parameter rubric
-        raw_scores = grading.get("scores", {}) if isinstance(grading.get("scores"), dict) else {}
-
-        def pick_score(score_dict, *keys):
-            for k in keys:
-                if k in score_dict:
-                    return validate_score(score_dict.get(k), 1.0)
-            return 1.0
-
-        normalized_scores = {
-            "product_knowledge": pick_score(raw_scores, "product_knowledge", "gemstone", "accuracy"),
-            "objection_handling": pick_score(raw_scores, "objection_handling"),
-            "closing_skills": pick_score(raw_scores, "closing_skills", "closing"),
-            "customer_engagement": pick_score(raw_scores, "customer_engagement", "opening", "whatsapp_number"),
-            "confidence_level": pick_score(raw_scores, "confidence_level", "professionalism"),
-            "grammar_communication": pick_score(raw_scores, "grammar_communication", "professionalism")
-        }
-        grading["scores"] = normalized_scores
-
-        # Normalize scoring reasons to the same 6 keys
-        raw_reasons = grading.get("scoring_reasons", {})
-        if not isinstance(raw_reasons, dict):
-            raw_reasons = {}
-        grading["scoring_reasons"] = {
-            "product_knowledge": str(raw_reasons.get("product_knowledge", raw_reasons.get("gemstone", "No explanation provided"))),
-            "objection_handling": str(raw_reasons.get("objection_handling", "No explanation provided")),
-            "closing_skills": str(raw_reasons.get("closing_skills", raw_reasons.get("closing", "No explanation provided"))),
-            "customer_engagement": str(raw_reasons.get("customer_engagement", raw_reasons.get("opening", "No explanation provided"))),
-            "confidence_level": str(raw_reasons.get("confidence_level", raw_reasons.get("professionalism", "No explanation provided"))),
-            "grammar_communication": str(raw_reasons.get("grammar_communication", raw_reasons.get("professionalism", "No explanation provided")))
-        }
-
-        # Recompute overall score as simple average of all 6 ratings
-        overall_score = (
-            normalized_scores["product_knowledge"] +
-            normalized_scores["objection_handling"] +
-            normalized_scores["closing_skills"] +
-            normalized_scores["customer_engagement"] +
-            normalized_scores["confidence_level"] +
-            normalized_scores["grammar_communication"]
-        ) / 6.0
-        overall_score = validate_score(round(overall_score, 2))
-        grading["overall_score"] = overall_score
-        
-        # Assign grade letter (Toned down - easier grading)
-        if overall_score >= 9.0:
-            grade = "A"
-        elif overall_score >= 8.5:
-            grade = "A-"
-        elif overall_score >= 8.0:
-            grade = "B+"
-        elif overall_score >= 7.5:
-            grade = "B"
-        elif overall_score >= 7.0:
-            grade = "B-"
-        elif overall_score >= 6.5:
-            grade = "C+"
-        elif overall_score >= 6.0:
-            grade = "C"
-        elif overall_score >= 5.5:
-            grade = "C-"
-        elif overall_score >= 5.0:
-            grade = "D+"
-        elif overall_score >= 4.5:
-            grade = "D"
-        elif overall_score >= 4.0:
-            grade = "D-"
-        else:
-            grade = "F"
-        
+        grade = grading.get("hiring_verdict") or score_to_hiring_verdict(overall_score)
         grading["grade"] = grade
-        
-        # Ensure arrays exist with defaults
-        if "strengths" not in grading or not isinstance(grading["strengths"], list):
-            grading["strengths"] = []
-        if "improvements" not in grading or not isinstance(grading["improvements"], list):
-            grading["improvements"] = []
-        if "critical_errors" not in grading or not isinstance(grading["critical_errors"], list):
-            grading["critical_errors"] = []
-        
-        # Ensure sales_status is valid (with backward-compat mapping from old lead_status)
-        legacy_to_sales = {
-            "HOT": "CLOSE_READY",
-            "WARM": "FOLLOW_UP",
-            "COLD": "NEEDS_COACHING",
-            "UNQUALIFIED": "NEEDS_COACHING"
-        }
-        if "sales_status" not in grading and grading.get("lead_status") in legacy_to_sales:
-            grading["sales_status"] = legacy_to_sales[grading.get("lead_status")]
-
-        valid_sales_statuses = ["CLOSE_READY", "FOLLOW_UP", "NEEDS_COACHING"]
-        if grading.get("sales_status") not in valid_sales_statuses:
-            if overall_score >= 7.5:
-                grading["sales_status"] = "CLOSE_READY"
-            elif overall_score >= 5.5:
-                grading["sales_status"] = "FOLLOW_UP"
-            else:
-                grading["sales_status"] = "NEEDS_COACHING"
+        grading["hiring_verdict"] = grade
         
         # Store grading in session
         session["grading"] = grading
@@ -766,7 +585,7 @@ Return JSON exactly in this shape:
         # Save to disk after successful grading
         save_session(session_id)
         
-        print(f"[SUCCESS] Session {session_id} graded successfully: {overall_score}/10 ({grade})")
+        print(f"[SUCCESS] Session {session_id} graded successfully: {overall_score}/100 ({grade})")
         
         return jsonify({
             "success": True,
@@ -876,8 +695,9 @@ def get_admin_sessions():
             
             # Add grading info if available
             if session.get("grading"):
-                session_data["score"] = round(normalize_score_10(session["grading"].get("overall_score", 0)), 1)
-                session_data["grade"] = session["grading"].get("grade", "N/A")
+                normalized_score = round(normalize_score_100(session["grading"].get("overall_score", 0)), 1)
+                session_data["score"] = normalized_score
+                session_data["grade"] = session["grading"].get("hiring_verdict") or score_to_hiring_verdict(normalized_score)
             else:
                 session_data["score"] = None
                 session_data["grade"] = None
@@ -1019,7 +839,7 @@ def list_reports():
                 "session_id": sid,
                 "trainee_name": session.get("trainee_name", "Unknown"),
                 "personality": PERSONALITIES[session["personality"]]["name"],
-                "score": round(normalize_score_10(session["grading"].get("overall_score", 0)), 1),
+                "score": round(normalize_score_100(session["grading"].get("overall_score", 0)), 1),
                 "date": session.get("created_at", "")[:10],
                 "duration": f"{duration//60}m {duration%60}s"
             })

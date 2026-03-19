@@ -1362,7 +1362,7 @@
             .performance-row:not(.performance-header) > div:nth-child(5)::before { content: "Stone: "; font-weight: 600; }
             .performance-row:not(.performance-header) > div:nth-child(6)::before { content: "Duration: "; font-weight: 600; }
             .performance-row:not(.performance-header) > div:nth-child(7)::before { content: "Score: "; font-weight: 600; }
-            .performance-row:not(.performance-header) > div:nth-child(8)::before { content: "Grade: "; font-weight: 600; }
+            .performance-row:not(.performance-header) > div:nth-child(8)::before { content: "Verdict: "; font-weight: 600; }
             .performance-row:not(.performance-header) > div:nth-child(9)::before { content: "PDF: "; font-weight: 600; }
             
             /* Skeleton loading mobile */
@@ -2282,7 +2282,7 @@ If any check fails, rewrite internally and output only the corrected customer me
                     downloadLink.click();
                     document.body.removeChild(downloadLink);
                     
-                    showStatus(`Score: ${result.score}/10 | <a href="${pdfUrl}" download style="color: #2f3e46; text-decoration: underline; font-weight: bold;">Click to Download Report</a>`, 'success');
+                    showStatus(`Score: ${result.score}/100 | Verdict: ${result.grade} | <a href="${pdfUrl}" download style="color: #2f3e46; text-decoration: underline; font-weight: bold;">Click to Download Report</a>`, 'success');
                 } else {
                     showStatus(`Error: ${result.error || 'Failed to generate report'}`, 'error');
                 }
@@ -2360,7 +2360,7 @@ If any check fails, rewrite internally and output only the corrected customer me
                                 <div class="name">${r.trainee_name}</div>
                                 <div class="meta">${r.personality}  ${r.date}  ${r.duration}</div>
                             </div>
-                            <span class="report-score ${r.score >= 7.5 ? 'high' : r.score >= 5 ? 'medium' : 'low'}">${r.score}/10</span>
+                            <span class="report-score ${r.score >= 80 ? 'high' : r.score >= 65 ? 'medium' : 'low'}">${r.score}/100</span>
                             <a href="${pdfLink}" target="_blank" class="report-link">PDF</a>
                         </div>`;
                     }).join('');
@@ -2448,7 +2448,7 @@ If any check fails, rewrite internally and output only the corrected customer me
                     </div>
                 </div>
                 <div class="chart-card">
-                    <h3 class="chart-title"> Grade Distribution</h3>
+                    <h3 class="chart-title"> Verdict Distribution</h3>
                     <div class="chart-container">
                         <canvas id="gradeDistChart"></canvas>
                     </div>
@@ -2481,11 +2481,11 @@ If any check fails, rewrite internally and output only the corrected customer me
                     </div>
                     <div class="filter-group">
                         <label class="filter-label">Min Score</label>
-                        <input type="number" id="filterMinScore" class="filter-input" placeholder="1" min="1" max="10" step="0.1">
+                        <input type="number" id="filterMinScore" class="filter-input" placeholder="10" min="0" max="100" step="0.1">
                     </div>
                     <div class="filter-group">
                         <label class="filter-label">Max Score</label>
-                        <input type="number" id="filterMaxScore" class="filter-input" placeholder="10" min="1" max="10" step="0.1">
+                        <input type="number" id="filterMaxScore" class="filter-input" placeholder="100" min="0" max="100" step="0.1">
                     </div>
                 </div>
                 <div class="filter-row">
@@ -2502,21 +2502,13 @@ If any check fails, rewrite internally and output only the corrected customer me
                         </select>
                     </div>
                     <div class="filter-group">
-                        <label class="filter-label">Grade</label>
+                        <label class="filter-label">Verdict</label>
                         <select id="filterGrade" class="filter-select">
-                            <option value="">All Grades</option>
-                            <option value="A">A</option>
-                            <option value="A-">A-</option>
-                            <option value="B+">B+</option>
-                            <option value="B">B</option>
-                            <option value="B-">B-</option>
-                            <option value="C+">C+</option>
-                            <option value="C">C</option>
-                            <option value="C-">C-</option>
-                            <option value="D+">D+</option>
-                            <option value="D">D</option>
-                            <option value="D-">D-</option>
-                            <option value="F">F</option>
+                            <option value="">All Verdicts</option>
+                            <option value="Strong Hire">Strong Hire</option>
+                            <option value="Hire with training">Hire with training</option>
+                            <option value="Risky">Risky</option>
+                            <option value="Reject">Reject</option>
                         </select>
                     </div>
                     <div class="filter-group">
@@ -2942,10 +2934,10 @@ async function loadPerformance(page = 1) {
     if (isAdmin) {
         skeletonHtml += `<div class="performance-row performance-header">
             <div><input type="checkbox" disabled style="width:18px; height:18px;"></div>
-            <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div>
+            <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div>
         </div>`;
     } else {
-        skeletonHtml += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div></div>';
+        skeletonHtml += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div></div>';
     }
     
     for (let i = 0; i < 5; i++) {
@@ -3058,10 +3050,10 @@ async function loadPerformance(page = 1) {
         if (isAdmin) {
             html += `<div class="performance-row performance-header">
                 <div><input type="checkbox" id="selectAllCheckbox" onchange="toggleSelectAll()" style="cursor:pointer; width:18px; height:18px;"></div>
-                <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div>
+                <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div>
             </div>`;
         } else {
-            html += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div></div>';
+            html += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div></div>';
         }
         
         if (sessions.length === 0) {
@@ -3075,11 +3067,11 @@ async function loadPerformance(page = 1) {
                 const status = s.status || 'unknown';
                 
                 // Color coding for grades
-                const gradeColor = 
-                    grade === 'A' || grade === 'A-' ? '#b2ff9e' :
-                    grade === 'B+' || grade === 'B' || grade === 'B-' ? '#dbe9ee' :
-                    grade === 'C+' || grade === 'C' || grade === 'C-' ? '#e0fbfc' :
-                    grade === 'D+' || grade === 'D' || grade === 'D-' ? '#ffcdb2' :
+                const gradeColor =
+                    grade === 'Strong Hire' ? '#b2ff9e' :
+                    grade === 'Hire with training' ? '#dbe9ee' :
+                    grade === 'Risky' ? '#ffcdb2' :
+                    grade === 'Reject' ? '#ff9b9b' :
                     '#5b6870';
                 
                 const statusBadge = status === 'completed' ? 
@@ -3589,7 +3581,7 @@ async function performExport(startDate, endDate) {
         }
         
         // Create CSV header
-        let csv = 'Date,Trainee,Personality,Stone,Duration,Score,Grade,Status\n';
+        let csv = 'Date,Trainee,Personality,Stone,Duration,Score,Verdict,Status\n';
         
         // Add session data
         filteredSessions.forEach(s => {
@@ -4414,7 +4406,7 @@ function filterSessions(sessions) {
             return false;
         }
         
-        // Grade
+        // Verdict
         if (currentFilters.grade && s.grade !== currentFilters.grade) {
             return false;
         }
@@ -4473,10 +4465,10 @@ function displayFilteredSessions(sessions) {
     if (isAdmin) {
         html += `<div class="performance-row performance-header">
             <div><input type="checkbox" id="selectAllCheckbox" onchange="toggleSelectAll()" style="cursor:pointer; width:18px; height:18px;"></div>
-            <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div>
+            <div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div>
         </div>`;
     } else {
-        html += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Grade</div><div>PDF</div></div>';
+        html += '<div class="performance-row performance-header"><div>Date</div><div>Trainee</div><div>Personality</div><div>Stone</div><div>Duration</div><div>Score</div><div>Verdict</div><div>PDF</div></div>';
     }
     
     if (sessions.length === 0) {
@@ -4489,11 +4481,11 @@ function displayFilteredSessions(sessions) {
             const grade = s.grade || 'N/A';
             const status = s.status || 'unknown';
             
-            const gradeColor = 
-                grade === 'A' || grade === 'A-' ? '#b2ff9e' :
-                grade === 'B+' || grade === 'B' || grade === 'B-' ? '#dbe9ee' :
-                grade === 'C+' || grade === 'C' || grade === 'C-' ? '#e0fbfc' :
-                grade === 'D+' || grade === 'D' || grade === 'D-' ? '#ffcdb2' : '#5b6870';
+            const gradeColor =
+                grade === 'Strong Hire' ? '#b2ff9e' :
+                grade === 'Hire with training' ? '#dbe9ee' :
+                grade === 'Risky' ? '#ffcdb2' :
+                grade === 'Reject' ? '#ff9b9b' : '#5b6870';
             
             const checkbox = isAdmin ? 
                 `<input type="checkbox" class="session-checkbox" data-session-id="${s.session_id}" onchange="updateDeleteButton()" style="cursor:pointer; width:18px; height:18px;">` : '';
@@ -4583,7 +4575,7 @@ function displayComparison(sessions) {
                     <p><strong>Gemstone:</strong> ${s.stone}</p>
                     <p><strong>Duration:</strong> ${Math.floor(s.duration/60)}m ${s.duration%60}s</p>
                     <p style="font-size:32px; margin:20px 0;"><strong>Score: ${s.score}</strong></p>
-                    <p style="font-size:24px; margin:20px 0;"><strong>Grade: ${s.grade}</strong></p>
+                    <p style="font-size:24px; margin:20px 0;"><strong>Verdict: ${s.grade}</strong></p>
                     <p><strong>Status:</strong> ${s.status}</p>
                 </div>
             `).join('')}
